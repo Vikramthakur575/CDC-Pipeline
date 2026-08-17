@@ -1,0 +1,23 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+
+# dbt
+target/
+dbt_packages/
+dbt_projects/logs/
+
+# Airflow
+airflow/dags/__pycache__/
+simple_auth_manager_passwords.json.generated
+
+# Docker volumes / generated data (never commit these)
+warehouse/
+notebooks/
+spark-events/
+
+# OS/editor cruft
+.DS_Store
+.vscode/
+*.log

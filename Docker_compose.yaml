@@ -1,0 +1,163 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: cdc_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: appuser
+      POSTGRES_PASSWORD: apppass
+      POSTGRES_DB: shopdb
+    ports:
+      - "5434:5432"
+    command:
+      - "postgres"
+      - "-c"
+      - "wal_level=logical"
+      - "-c"
+      - "max_replication_slots=10"
+      - "-c"
+      - "max_wal_senders=10"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./init:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U appuser -d shopdb"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  kafka:
+    image: apache/kafka:3.7.0
+    container_name: cdc_kafka
+    restart: unless-stopped
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    volumes:
+      - kafkadata:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+      start_period: 20s
+
+  connect:
+    image: debezium/connect:2.7.3.Final
+    container_name: cdc_connect
+    restart: unless-stopped
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8083:8083"   # Kafka Connect REST API — this is the only new port you touch from PowerShell
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: "1"
+      CONFIG_STORAGE_TOPIC: connect_configs
+      OFFSET_STORAGE_TOPIC: connect_offsets
+      STATUS_STORAGE_TOPIC: connect_statuses
+      CONFIG_STORAGE_REPLICATION_FACTOR: "1"
+      OFFSET_STORAGE_REPLICATION_FACTOR: "1"
+      STATUS_STORAGE_REPLICATION_FACTOR: "1"
+
+  minio:
+    image: minio/minio
+    container_name: cdc_minio
+    restart: unless-stopped
+    environment:
+      - MINIO_ROOT_USER=admin
+      - MINIO_ROOT_PASSWORD=password
+    ports:
+      - "9000:9000"   # S3 API
+      - "9001:9001"   # web console — log in here to create the "warehouse" bucket
+    command: server /data --console-address ":9001"
+    volumes:
+      - miniodata:/data
+
+  rest:
+    image: apache/iceberg-rest-fixture
+    container_name: cdc_iceberg_rest
+    restart: unless-stopped
+    depends_on:
+      - minio
+    ports:
+      - "8181:8181"
+    environment:
+      - AWS_ACCESS_KEY_ID=admin
+      - AWS_SECRET_ACCESS_KEY=password
+      - AWS_REGION=us-east-1
+      - CATALOG_WAREHOUSE=s3://warehouse/
+      - CATALOG_IO__IMPL=org.apache.iceberg.aws.s3.S3FileIO
+      - CATALOG_S3_ENDPOINT=http://minio:9000
+      - CATALOG_S3_PATH__STYLE__ACCESS=true
+
+  spark-iceberg:
+    image: tabulario/spark-iceberg:3.5.5_1.8.1
+    container_name: cdc_spark
+    restart: unless-stopped
+    depends_on:
+      - rest
+      - minio
+      - kafka
+    environment:
+      - AWS_ACCESS_KEY_ID=admin
+      - AWS_SECRET_ACCESS_KEY=password
+      - AWS_REGION=us-east-1
+    volumes:
+      - ./warehouse:/home/iceberg/warehouse
+      - ./notebooks:/home/iceberg/notebooks/notebooks
+      - ./spark-jobs:/home/iceberg/spark-jobs
+    ports:
+      - "8888:8888"   # Jupyter
+      - "8080:8080"   # Spark UI
+
+  trino:
+    image: trinodb/trino
+    container_name: cdc_trino
+    restart: unless-stopped
+    depends_on:
+      - rest
+      - minio
+    ports:
+      - "8081:8080"   # Trino UI/API — mapped to 8081 on host since 8080 is already used by Spark UI
+    volumes:
+      - ./trino/catalog:/etc/trino/catalog
+
+  airflow:
+    image: apache/airflow:3.3.0
+    container_name: cdc_airflow
+    restart: unless-stopped
+    depends_on:
+      - trino
+      - postgres
+    ports:
+      - "8082:8080"   # Airflow UI — 8080/8081 already taken by Spark UI / Trino
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      # Dev-only convenience: installs these into the container at startup.
+      # Fine here since this is a portfolio project; a real deployment would
+      # bake these into a custom image instead of installing on every boot.
+      _PIP_ADDITIONAL_REQUIREMENTS: "dbt-core dbt-trino psycopg2-binary trino"
+    volumes:
+      - airflow_home:/opt/airflow
+      - ./airflow/dags:/opt/airflow/dags
+      - ./dbt_projects:/opt/airflow/dbt_project
+    command: standalone
+
+volumes:
+  pgdata:
+  kafkadata:
+  miniodata:
+  airflow_home:

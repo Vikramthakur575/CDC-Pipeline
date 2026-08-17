@@ -1,0 +1,18 @@
+{
+  "name": "shopdb-connector",
+  "config": {
+    "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+    "database.hostname": "postgres",
+    "database.port": "5432",
+    "database.user": "appuser",
+    "database.password": "apppass",
+    "database.dbname": "shopdb",
+    "topic.prefix": "shopdb",
+    "plugin.name": "pgoutput",
+    "publication.name": "cdc_publication",
+    "publication.autocreate.mode": "disabled",
+    "slot.name": "debezium_slot",
+    "table.include.list": "public.customers,public.products,public.inventory,public.orders,public.order_items",
+    "decimal.handling.mode": "double"
+  }
+}

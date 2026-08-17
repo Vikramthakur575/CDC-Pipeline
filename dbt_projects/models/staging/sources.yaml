@@ -1,0 +1,11 @@
+version: 2
+
+sources:
+  - name: shop
+    schema: shop
+    tables:
+      - name: orders
+        description: >
+          Mirrored, continuously-updated copy of Postgres's orders table,
+          maintained by the Spark Structured Streaming CDC job. Never write
+          to this directly — it's fully owned by the streaming pipeline.

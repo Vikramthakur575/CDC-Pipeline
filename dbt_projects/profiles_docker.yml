@@ -1,0 +1,15 @@
+config:
+  send_anonymous_usage_stats: false
+
+cdc_pipeline:
+  target: dev
+  outputs:
+    dev:
+      type: trino
+      method: none
+      host: trino
+      port: 8080
+      user: airflow
+      catalog: iceberg
+      schema: shop
+      threads: 2
